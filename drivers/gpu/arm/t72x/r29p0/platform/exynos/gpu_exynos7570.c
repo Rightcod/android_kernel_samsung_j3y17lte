@@ -75,12 +75,11 @@ void __iomem *g3d1_outstanding_regs;
 
 /*  clk,vol,abb,min,max,down stay, pm_qos mem, pm_qos int, pm_qos cpu_kfc_min, pm_qos cpu_egl_max */
 static gpu_dvfs_info gpu_dvfs_table_default[] = {
-	{1001, 900000, 0, 98, 100, 1, 0, 802000, 400000, 1286000, CPU_MAX},
-	{830, 900000, 0, 98, 100, 5, 0, 666000, 467000, 1144000, CPU_MAX},
-	{666, 900000, 0, 98,  99, 3, 0, 666000, 467000, 962000, CPU_MAX},
-	{553, 900000, 0, 90,  99, 5, 0, 666000, 467000, 757000, CPU_MAX},
-	{415, 900000, 0, 70,  98, 3, 0, 415000, 467000, 676000, CPU_MAX},
-	{350, 850000, 0, 10,  88, 1, 0, 415000, 467000, 546000, CPU_MAX},
+	{830, 900000, 0, 80, 100, 5, 0, 666000, 467000, 1144000, CPU_MAX},
+	{666, 900000, 0, 70,  90, 3, 0, 666000, 467000, 962000, CPU_MAX},
+	{553, 900000, 0, 55,  80, 3, 0, 666000, 467000, 757000, CPU_MAX},
+	{415, 900000, 0, 40,  68, 2, 0, 415000, 467000, 676000, CPU_MAX},
+	{350, 850000, 0, 10,  55, 1, 0, 415000, 467000, 546000, CPU_MAX},
 };
 
 static int mif_min_table[] = {
@@ -88,8 +87,8 @@ static int mif_min_table[] = {
 };
 
 static gpu_attribute gpu_config_attributes[] = {
-	{GPU_MAX_CLOCK, 1001},
-	{GPU_MAX_CLOCK_LIMIT, 1001},
+	{GPU_MAX_CLOCK, 830},
+	{GPU_MAX_CLOCK_LIMIT, 830},
 	{GPU_MIN_CLOCK, 350},
 	{GPU_DVFS_START_CLOCK, 350},
 	{GPU_DVFS_BL_CONFIG_CLOCK, 553},

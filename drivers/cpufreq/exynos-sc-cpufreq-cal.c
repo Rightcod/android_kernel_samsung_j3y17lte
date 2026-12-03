@@ -105,8 +105,14 @@ static int exynos_sc_cpufreq_init_cal_table(void)
                         kfree(ptr_temp_table);
                         return -EINVAL;
                 } else {
+                        unsigned int volt = (unsigned int)ptr_temp_table[i].volt;
+
+                        /* Give +25mV margin strictly above factory cal_max_freq, bounded under BUCK1 1.30V max. */
+                        if (volt > 0 && ptr_temp_table[i].rate > cal_max_freq && volt < 1275000U)
+                                volt = min(volt + 25000U, 1275000U);
+
                         /* copy cal voltage to cpufreq driver voltage table */
-                        ptr->volt_table[i] = ptr_temp_table[i].volt;
+                        ptr->volt_table[i] = volt;
                 }
 
                 if (ptr_temp_table[i].rate == cal_max_freq)

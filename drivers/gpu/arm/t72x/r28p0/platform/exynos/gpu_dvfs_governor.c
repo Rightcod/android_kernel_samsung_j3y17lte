@@ -281,15 +281,27 @@ static int gpu_dvfs_update_asv_table(struct exynos_context *platform)
 	if (!cal_table_size)
 		GPU_LOG(DVFS_WARNING, DUMMY, 0u, 0u, "Failed get G3D ASV table\n");
 
+	/* Fall back to highest valid ECT ASV voltage if a custom frequency misses ECT. */
+	voltage = 0;
+	for (j = 0; j < cal_table_size; j++) {
+		if (g3d_rate_volt[j].volt > voltage)
+			voltage = g3d_rate_volt[j].volt;
+	}
+
 	for (i = 0; i < dvfs_table_size; i++) {
+		bool matched = false;
 		for (j = 0; j < cal_table_size; j++) {
 			if (dvfs_table[i].clock * 1000 == g3d_rate_volt[j].rate) {
-				voltage = g3d_rate_volt[j].volt;
-				if (voltage > 0) {
+				if (g3d_rate_volt[j].volt > 0) {
 					dvfs_table[i].voltage = g3d_rate_volt[j].volt;
+					matched = true;
 					GPU_LOG(DVFS_WARNING, DUMMY, 0u, 0u, "G3D   %dKhz ASV is %duV\n", dvfs_table[i].clock*1000, dvfs_table[i].voltage);
 				}
 			}
+		}
+		if (!matched && voltage > 0 && dvfs_table[i].voltage < voltage) {
+			dvfs_table[i].voltage = voltage;
+			GPU_LOG(DVFS_WARNING, DUMMY, 0u, 0u, "G3D   %dKhz unmatched in ECT, clamped to %duV\n", dvfs_table[i].clock*1000, dvfs_table[i].voltage);
 		}
 	}
 

@@ -4983,7 +4983,9 @@ int __init cgroup_init(void)
 		return err;
 	}
 
+#ifndef CONFIG_ANDROID_RECOVERY_HIDE_CGROUPS
 	proc_create("cgroups", 0, NULL, &proc_cgroupstats_operations);
+#endif
 	return 0;
 }
 

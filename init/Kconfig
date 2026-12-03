@@ -944,6 +944,15 @@ menuconfig CGROUPS
 
 if CGROUPS
 
+config ANDROID_RECOVERY_HIDE_CGROUPS
+	bool "Hide cgroups from Android recovery userspace"
+	default n
+	help
+	  Do not create /proc/cgroups. Modern Android recovery init uses the
+	  presence of that file to decide whether it must configure cgroup v2.
+	  This compatibility option lets recovery skip cgroup setup on kernels
+	  which only implement the legacy cgroup hierarchy.
+
 config CGROUP_DEBUG
 	bool "Example debug cgroup subsystem"
 	default n

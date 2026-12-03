@@ -63,12 +63,18 @@ fi
 mkdir -p "${OUT_DIR}" "${BUILD_OUT}"
 
 echo "[*] Generating defconfig (j3y17lte + aosp + phantom + ksu)..."
+DEFCONFIG_FRAGS=(
+    "${ROOT_DIR}/arch/arm64/configs/exynos7570-j3y17lte_defconfig"
+    "${ROOT_DIR}/arch/arm64/configs/exynos7570-aosp_defconfig"
+    "${ROOT_DIR}/arch/arm64/configs/exynos7570-phantom_defconfig"
+    "${ROOT_DIR}/arch/arm64/configs/exynos7570-ksu_defconfig"
+)
+if [ "${HIDE_CGROUPS:-0}" = "1" ]; then
+    DEFCONFIG_FRAGS+=("${ROOT_DIR}/arch/arm64/configs/exynos7570-a17-recovery.config")
+fi
 KCONFIG_CONFIG="${OUT_DIR}/.config" "${ROOT_DIR}/scripts/kconfig/merge_config.sh" \
     -m -O "${OUT_DIR}" \
-    "${ROOT_DIR}/arch/arm64/configs/exynos7570-j3y17lte_defconfig" \
-    "${ROOT_DIR}/arch/arm64/configs/exynos7570-aosp_defconfig" \
-    "${ROOT_DIR}/arch/arm64/configs/exynos7570-phantom_defconfig" \
-    "${ROOT_DIR}/arch/arm64/configs/exynos7570-ksu_defconfig"
+    "${DEFCONFIG_FRAGS[@]}"
 
 make -C "${ROOT_DIR}" O="${OUT_DIR}" ARCH=arm64 CROSS_COMPILE="${CROSS_COMPILE}" olddefconfig
 
