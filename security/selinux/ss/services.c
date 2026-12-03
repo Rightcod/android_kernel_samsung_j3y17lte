@@ -625,19 +625,26 @@ void services_compute_xperms_drivers(
 		struct avtab_node *node)
 {
 	unsigned int i;
+	bool is_ioctl = false;
 
 	if (node->datum.u.xperms->specified == AVTAB_XPERMS_IOCTLDRIVER) {
+		is_ioctl = true;
 		/* if one or more driver has all permissions allowed */
 		for (i = 0; i < ARRAY_SIZE(xperms->drivers.p); i++)
 			xperms->drivers.p[i] |= node->datum.u.xperms->perms.p[i];
 	} else if (node->datum.u.xperms->specified == AVTAB_XPERMS_IOCTLFUNCTION) {
+		is_ioctl = true;
 		/* if allowing permissions within a driver */
 		security_xperm_set(xperms->drivers.p,
 					node->datum.u.xperms->driver);
 	}
 
-	/* If no ioctl commands are allowed, ignore auditallow and auditdeny */
-	if (node->key.specified & AVTAB_XPERMS_ALLOWED)
+	/*
+	 * Kernels without netlink_xperm support must still be able to read a
+	 * policy containing AVTAB_XPERMS_NLMSG. Ignore those rules here; the
+	 * policy also carries the legacy netlink permissions for old kernels.
+	 */
+	if (is_ioctl && (node->key.specified & AVTAB_XPERMS_ALLOWED))
 		xperms->len = 1;
 }
 
@@ -956,6 +963,9 @@ void services_compute_xperms_decision(struct extended_perms_decision *xpermd,
 		if (!security_xperm_test(node->datum.u.xperms->perms.p,
 					xpermd->driver))
 			return;
+	} else if (node->datum.u.xperms->specified == AVTAB_XPERMS_NLMSG) {
+		/* This old kernel enforces the accompanying legacy netlink rules. */
+		return;
 	} else {
 		BUG();
 	}

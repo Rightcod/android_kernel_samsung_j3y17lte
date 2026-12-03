@@ -1,0 +1,93 @@
+name: Build SM-J330F Kernel (Phantom + BakaSU + SUSFS)
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Publish GitHub Release on workflow_dispatch'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build arm64 3.18.140 Kernel (j3y17lte)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository with BakaSU submodule
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Free extra runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates cpio curl \
+            flex git libelf-dev libssl-dev lzop python3 unzip xz-utils zip zlib1g-dev
+
+      - name: Cache GCC 4.9 AArch64 toolchain
+        id: cache-tc
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.toolchain/aarch64-linux-android-4.9
+          key: gcc-4.9-lineage-19.1
+
+      - name: Download GCC 4.9 AArch64 toolchain
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${{ github.workspace }}/.toolchain"
+          git clone --depth=1 -b lineage-19.1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git \
+            "${{ github.workspace }}/.toolchain/aarch64-linux-android-4.9"
+
+      - name: Build kernel, dt.img, boot.img and AnyKernel3 zip
+        env:
+          TOOLCHAIN_DIR: ${{ github.workspace }}/.toolchain/aarch64-linux-android-4.9
+        run: |
+          chmod +x build.sh scripts/patch_bakasu_318.sh
+          ./build.sh
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: j3y17lte-phantom-bakasu-susfs-${{ github.sha }}
+          path: |
+            build_out/Image
+            build_out/dt.img
+            build_out/boot.img
+            build_out/AnyKernel3-*.zip
+            build_out/SHA256SUM.txt
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Phantom + BakaSU + SUSFS v2.4.0 (${{ github.ref_name }})"
+          generate_release_notes: true
+          files: |
+            build_out/Image
+            build_out/dt.img
+            build_out/boot.img
+            build_out/AnyKernel3-*.zip
+            build_out/SHA256SUM.txt

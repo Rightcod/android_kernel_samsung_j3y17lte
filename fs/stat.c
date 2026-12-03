@@ -14,9 +14,27 @@
 #include <linux/security.h>
 #include <linux/syscalls.h>
 #include <linux/pagemap.h>
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#endif
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
+
+#ifdef CONFIG_KSU_SUSFS
+extern struct static_key_true ksu_is_init_rc_hook_enabled;
+extern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);
+extern struct static_key_true ksu_su_compat_enabled;
+extern bool __ksu_is_allow_uid_for_current(uid_t uid);
+extern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);
+#endif
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+extern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);
+extern void susfs_sus_kstat_spoof_generic_fillattr(struct inode *inode, struct kstat *stat, u32 result_mask);
+#endif
+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+extern int susfs_open_redirect_spoof_vfs_readlink(struct inode *inode, char __user *buffer, int buflen);
+#endif
 
 void generic_fillattr(struct inode *inode, struct kstat *stat)
 {
@@ -52,11 +70,38 @@ EXPORT_SYMBOL(generic_fillattr);
 int vfs_getattr_nosec(struct path *path, struct kstat *stat)
 {
 	struct inode *inode = path->dentry->d_inode;
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+	u32 sus_kstat_flags = 0;
 
-	if (inode->i_op->getattr)
+	if (susfs_is_current_app_uid()) {
+		bool is_fuse = false;
+		if (susfs_is_inode_sus_kstat(d_backing_inode(path->dentry), &is_fuse)) {
+			sus_kstat_flags |= is_fuse ? STATX_SUS_KSTAT_FUSE : STATX_SUS_KSTAT;
+		}
+	}
+#endif
+
+	if (inode->i_op->getattr) {
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+		int err = inode->i_op->getattr(path->mnt, path->dentry, stat);
+
+		if (!err && sus_kstat_flags) {
+			susfs_sus_kstat_spoof_generic_fillattr(inode, stat,
+				(sus_kstat_flags & STATX_SUS_KSTAT) ? STATX_SUS_KSTAT : STATX_SUS_KSTAT_FUSE);
+		}
+		return err;
+#else
 		return inode->i_op->getattr(path->mnt, path->dentry, stat);
+#endif
+	}
 
 	generic_fillattr(inode, stat);
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+	if (sus_kstat_flags) {
+		susfs_sus_kstat_spoof_generic_fillattr(inode, stat,
+			(sus_kstat_flags & STATX_SUS_KSTAT) ? STATX_SUS_KSTAT : STATX_SUS_KSTAT_FUSE);
+	}
+#endif
 	return 0;
 }
 
@@ -81,6 +126,10 @@ int vfs_fstat(unsigned int fd, struct kstat *stat)
 
 	if (f.file) {
 		error = vfs_getattr(&f.file->f_path, stat);
+#ifdef CONFIG_KSU_SUSFS
+		if (!error && static_branch_unlikely(&ksu_is_init_rc_hook_enabled))
+			ksu_handle_vfs_fstat(fd, &stat->size);
+#endif
 		fdput(f);
 	}
 	return error;
@@ -93,6 +142,9 @@ int vfs_fstatat(int dfd, const char __user *filename, struct kstat *stat,
 	struct path path;
 	int error = -EINVAL;
 	unsigned int lookup_flags = 0;
+#ifdef CONFIG_KSU_SUSFS
+	struct filename *fname = NULL;
+#endif
 
 	if ((flag & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
 		      AT_EMPTY_PATH)) != 0)
@@ -103,7 +155,20 @@ int vfs_fstatat(int dfd, const char __user *filename, struct kstat *stat,
 	if (flag & AT_EMPTY_PATH)
 		lookup_flags |= LOOKUP_EMPTY;
 retry:
+#ifdef CONFIG_KSU_SUSFS
+	fname = susfs_getname_flags(filename, lookup_flags, NULL);
+	if (likely(susfs_is_current_proc_no_su()))
+		goto ksu_orig_flow;
+
+	if (static_branch_likely(&ksu_su_compat_enabled) &&
+	    unlikely(__ksu_is_allow_uid_for_current(current_uid().val)) &&
+	    !IS_ERR(fname))
+		ksu_handle_stat(&dfd, &fname, &flag);
+ksu_orig_flow:
+	error = susfs_user_path_at_filename(dfd, fname, lookup_flags, &path);
+#else
 	error = user_path_at(dfd, filename, lookup_flags, &path);
+#endif
 	if (error)
 		goto out;
 
@@ -333,8 +398,16 @@ retry:
 			error = security_inode_readlink(path.dentry);
 			if (!error) {
 				touch_atime(&path);
+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+				if (SUSFS_IS_INODE_OPEN_REDIRECT(inode) &&
+				    !susfs_open_redirect_spoof_vfs_readlink(inode, buf, bufsiz))
+					error = 0;
+				else
+					error = inode->i_op->readlink(path.dentry, buf, bufsiz);
+#else
 				error = inode->i_op->readlink(path.dentry,
 							      buf, bufsiz);
+#endif
 			}
 		}
 		path_put(&path);

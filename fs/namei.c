@@ -36,9 +36,20 @@
 #include <linux/posix_acl.h>
 #include <linux/hash.h>
 #include <asm/uaccess.h>
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#endif
 
 #include "internal.h"
 #include "mount.h"
+
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+extern __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode);
+extern const struct qstr susfs_fake_qstr_name;
+#endif
+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+extern struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode);
+#endif
 
 /* [Feb-1997 T. Schoebel-Theuer]
  * Fundamental changes in the pathname lookup mechanisms (namei)
@@ -1341,6 +1352,13 @@ static struct dentry *lookup_dcache(struct qstr *name, struct dentry *dir,
 	*need_lookup = false;
 	dentry = d_lookup(dir, name);
 	if (dentry) {
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+		if (!IS_ERR(dentry) && dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode)) {
+			dput(dentry);
+			dentry = NULL;
+			goto alloc_dentry;
+		}
+#endif
 		if (dentry->d_flags & DCACHE_OP_REVALIDATE) {
 			error = d_revalidate(dentry, flags);
 			if (unlikely(error <= 0)) {
@@ -1356,6 +1374,9 @@ static struct dentry *lookup_dcache(struct qstr *name, struct dentry *dir,
 		}
 	}
 
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+alloc_dentry:
+#endif
 	if (!dentry) {
 		dentry = d_alloc(dir, name);
 		if (unlikely(!dentry))
@@ -1396,12 +1417,30 @@ static struct dentry *__lookup_hash(struct qstr *name,
 {
 	bool need_lookup;
 	struct dentry *dentry;
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	bool found_sus_path = false;
+retry:
+#endif
 
 	dentry = lookup_dcache(name, base, flags, &need_lookup);
 	if (!need_lookup)
 		return dentry;
 
-	return lookup_real(base->d_inode, dentry, flags);
+	dentry = lookup_real(base->d_inode, dentry, flags);
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	if (unlikely(dentry) && !IS_ERR(dentry) && dentry->d_inode &&
+	    !found_sus_path && susfs_is_inode_sus_path(dentry->d_inode)) {
+		bool is_fuse = dentry->d_inode->i_sb->s_magic == FUSE_SUPER_MAGIC;
+
+		dput(dentry);
+		if (is_fuse && (flags & (LOOKUP_CREATE | LOOKUP_EXCL)))
+			return ERR_PTR(-EACCES);
+		name = (struct qstr *)&susfs_fake_qstr_name;
+		found_sus_path = true;
+		goto retry;
+	}
+#endif
+	return dentry;
 }
 
 /*
@@ -1417,6 +1456,9 @@ static int lookup_fast(struct nameidata *nd,
 	int need_reval = 1;
 	int status = 1;
 	int err;
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	bool is_nd_state_lookup_last_and_open_last = (nd->state & (ND_STATE_LOOKUP_LAST | ND_STATE_OPEN_LAST));
+#endif
 
 	/*
 	 * Rename seqlock is not required here because in the off chance
@@ -1426,6 +1468,11 @@ static int lookup_fast(struct nameidata *nd,
 	if (nd->flags & LOOKUP_RCU) {
 		unsigned seq;
 		dentry = __d_lookup_rcu(parent, &nd->last, &seq);
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
+		    susfs_is_inode_sus_path(dentry->d_inode))
+			dentry = NULL;
+#endif
 		if (!dentry)
 			goto unlazy;
 
@@ -1465,6 +1512,13 @@ unlazy:
 			return -ECHILD;
 	} else {
 		dentry = __d_lookup(parent, &nd->last);
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
+		    susfs_is_inode_sus_path(dentry->d_inode)) {
+			dput(dentry);
+			dentry = NULL;
+		}
+#endif
 	}
 
 	if (unlikely(!dentry))
@@ -1588,6 +1642,10 @@ static inline int walk_component(struct nameidata *nd, struct path *path,
 		if (err < 0)
 			goto out_err;
 
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+		if (nd->state & ND_STATE_LOOKUP_LAST)
+			nd->flags |= ND_FLAGS_LOOKUP_LAST;
+#endif
 		err = lookup_slow(nd, path);
 		if (err < 0)
 			goto out_err;
@@ -1796,6 +1854,12 @@ static int link_path_walk(const char *name, struct nameidata *nd)
 		u64 hash_len;
 		int type;
 
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+		if (nd->path.dentry->d_inode && susfs_is_inode_sus_path(nd->path.dentry->d_inode)) {
+			err = -ENOENT;
+			break;
+		}
+#endif
 		err = may_lookup(nd);
  		if (err)
 			break;
@@ -1869,6 +1933,9 @@ static int path_init(int dfd, const char *name, unsigned int flags,
 	nd->last_type = LAST_ROOT; /* if there are only slashes... */
 	nd->flags = flags | LOOKUP_JUMPED;
 	nd->depth = 0;
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	nd->state = 0;
+#endif
 	if (flags & LOOKUP_ROOT) {
 		struct dentry *root = nd->root.dentry;
 		struct vfsmount *mnt = nd->root.mnt;
@@ -1964,6 +2031,9 @@ static inline int lookup_last(struct nameidata *nd, struct path *path)
 	if (nd->last_type == LAST_NORM && nd->last.name[nd->last.len])
 		nd->flags |= LOOKUP_FOLLOW | LOOKUP_DIRECTORY;
 
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	nd->state |= ND_STATE_LOOKUP_LAST;
+#endif
 	nd->flags &= ~LOOKUP_PARENT;
 	return walk_component(nd, path, nd->flags & LOOKUP_FOLLOW);
 }
@@ -2211,6 +2281,30 @@ int user_path_at(int dfd, const char __user *name, unsigned flags,
 	return user_path_at_empty(dfd, name, flags, path, NULL);
 }
 EXPORT_SYMBOL(user_path_at);
+
+#ifdef CONFIG_KSU_SUSFS
+struct filename *susfs_getname_flags(const char __user *filename, int flags, int *empty)
+{
+	return getname_flags(filename, flags, empty);
+}
+
+int susfs_user_path_at_filename(int dfd, struct filename *tmp, unsigned flags,
+				struct path *path)
+{
+	struct nameidata nd;
+	int err = PTR_ERR(tmp);
+
+	if (!IS_ERR(tmp)) {
+		BUG_ON(flags & LOOKUP_PARENT);
+
+		err = filename_lookup(dfd, tmp, flags, &nd);
+		putname(tmp);
+		if (!err)
+			*path = nd.path;
+	}
+	return err;
+}
+#endif
 
 /*
  * NB: most callers don't do anything directly with the reference to the
@@ -2868,15 +2962,35 @@ static int lookup_open(struct nameidata *nd, struct path *path,
 	struct dentry *dentry;
 	int error;
 	bool need_lookup;
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	struct qstr *lookup_name = &nd->last;
+	bool found_sus_path = false;
+	bool is_nd_state_open_last = (nd->state & ND_STATE_OPEN_LAST);
+retry_sus_open:
+#endif
 
 	*opened &= ~FILE_CREATED;
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	dentry = lookup_dcache(lookup_name, dir, nd->flags, &need_lookup);
+#else
 	dentry = lookup_dcache(&nd->last, dir, nd->flags, &need_lookup);
+#endif
 	if (IS_ERR(dentry))
 		return PTR_ERR(dentry);
 
 	/* Cached positive dentry: will open in f_op->open */
-	if (!need_lookup && dentry->d_inode)
+	if (!need_lookup && dentry->d_inode) {
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+		if (is_nd_state_open_last && !found_sus_path &&
+		    susfs_is_inode_sus_path(dentry->d_inode)) {
+			dput(dentry);
+			lookup_name = (struct qstr *)&susfs_fake_qstr_name;
+			found_sus_path = true;
+			goto retry_sus_open;
+		}
+#endif
 		goto out_no_open;
+	}
 
 	if ((nd->flags & LOOKUP_OPEN) && dir_inode->i_op->atomic_open) {
 		return atomic_open(nd, dentry, path, file, op, got_write,
@@ -2889,6 +3003,19 @@ static int lookup_open(struct nameidata *nd, struct path *path,
 		dentry = lookup_real(dir_inode, dentry, nd->flags);
 		if (IS_ERR(dentry))
 			return PTR_ERR(dentry);
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+		if (is_nd_state_open_last && !found_sus_path &&
+		    dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode)) {
+			bool is_fuse = dentry->d_inode->i_sb->s_magic == FUSE_SUPER_MAGIC;
+
+			dput(dentry);
+			if (is_fuse && (op->open_flag & (O_CREAT | O_EXCL)))
+				return -EACCES;
+			lookup_name = (struct qstr *)&susfs_fake_qstr_name;
+			found_sus_path = true;
+			goto retry_sus_open;
+		}
+#endif
 	}
 
 	/* Negative dentry, just create the file */
@@ -2946,6 +3073,9 @@ static int do_last(struct nameidata *nd, struct path *path,
 
 	nd->flags &= ~LOOKUP_PARENT;
 	nd->flags |= op->intent;
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	nd->state |= ND_STATE_OPEN_LAST;
+#endif
 
 	if (nd->last_type != LAST_NORM) {
 		error = handle_dots(nd, nd->last_type);
@@ -3313,6 +3443,23 @@ struct file *do_filp_open(int dfd, struct filename *pathname,
 		filp = path_openat(dfd, pathname, &nd, op, flags);
 	if (unlikely(filp == ERR_PTR(-ESTALE)))
 		filp = path_openat(dfd, pathname, &nd, op, flags | LOOKUP_REVAL);
+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+	if (!IS_ERR(filp) && dfd != -1 &&
+	    SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(file_inode(filp))) {
+		struct filename *fake_filename = susfs_open_redirect_spoof_do_sys_openat(file_inode(filp));
+		if (fake_filename && !IS_ERR(fake_filename)) {
+			struct file *fake_filp;
+			fput(filp);
+			fake_filp = path_openat(dfd, fake_filename, &nd, op, flags | LOOKUP_RCU);
+			if (unlikely(fake_filp == ERR_PTR(-ECHILD)))
+				fake_filp = path_openat(dfd, fake_filename, &nd, op, flags);
+			if (unlikely(fake_filp == ERR_PTR(-ESTALE)))
+				fake_filp = path_openat(dfd, fake_filename, &nd, op, flags | LOOKUP_REVAL);
+			putname(fake_filename);
+			return fake_filp;
+		}
+	}
+#endif
 	return filp;
 }
 

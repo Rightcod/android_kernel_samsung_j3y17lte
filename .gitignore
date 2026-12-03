@@ -2,6 +2,10 @@
 # Normal rules
 #
 .*
+!.gitignore
+!.gitmodules
+!/.github/
+!/.github/**
 *.o
 *.img-zImage
 *.log
@@ -88,7 +92,8 @@ signing_key.priv
 signing_key.x509
 x509.genkey
 *.lds
-*.fw*
+*.fw
+!*.fw.ihex
 *.bin*
 arch/arm64/kernel/vdso/vdso-offsets.h
 net/wireguard/
@@ -156,8 +161,7 @@ arch/arm64/boot/zImage
 *.img-zImage
 *.img
 PHANTOM/Out
-arch/arm64/boot/dts/Makefile
-arch/arm64/boot/dts/exynos7570-rev01.dtsi
+!arch/arm64/boot/dts/Makefile
 *.zip
 PHANTOM/A.I.K/authors.txt
 PHANTOM/A.I.K/bin/androidbootimg.magic
@@ -196,3 +200,6 @@ fips_fmp_utils
 *.html
 *.dtb
 outz/Image J5 treble
+
+out/
+build_out/

@@ -195,11 +195,71 @@ static inline int jump_label_apply_nops(struct module *mod)
 #endif	/* HAVE_JUMP_LABEL */
 
 #define STATIC_KEY_INIT STATIC_KEY_INIT_FALSE
-#define jump_label_enabled static_key_enabled
+#define jump_label_enabled __static_key_enabled
 
-static inline bool static_key_enabled(struct static_key *key)
+static inline bool __static_key_enabled(struct static_key *key)
 {
 	return static_key_count(key) > 0;
 }
+
+/*
+ * Linux 4.3+ static_key_true / static_key_false / static_branch_* compatibility
+ * layer for Linux 3.18 kernels (used by BakaSU + SUSFS).
+ */
+struct static_key_true {
+	struct static_key key;
+};
+
+struct static_key_false {
+	struct static_key key;
+};
+
+#define DEFINE_STATIC_KEY_TRUE(name) \
+	struct static_key_true name = { .key = STATIC_KEY_INIT_TRUE }
+
+#define DEFINE_STATIC_KEY_FALSE(name) \
+	struct static_key_false name = { .key = STATIC_KEY_INIT_FALSE }
+
+#define DECLARE_STATIC_KEY_TRUE(name) \
+	extern struct static_key_true name
+
+#define DECLARE_STATIC_KEY_FALSE(name) \
+	extern struct static_key_false name
+
+#define static_key_enabled(x) \
+	((void)(sizeof(char[1 - 2 * !( \
+		__builtin_types_compatible_p(typeof(*(x)), struct static_key) || \
+		__builtin_types_compatible_p(typeof(*(x)), struct static_key_true) || \
+		__builtin_types_compatible_p(typeof(*(x)), struct static_key_false))])), \
+	 __static_key_enabled((struct static_key *)(x)))
+
+static inline void static_key_enable(struct static_key *key)
+{
+	int count = static_key_count(key);
+
+	WARN_ON_ONCE(count < 0 || count > 1);
+	if (!count)
+		static_key_slow_inc(key);
+}
+
+static inline void static_key_disable(struct static_key *key)
+{
+	int count = static_key_count(key);
+
+	WARN_ON_ONCE(count < 0 || count > 1);
+	if (count)
+		static_key_slow_dec(key);
+}
+
+#define static_branch_likely(x) \
+	likely(__builtin_types_compatible_p(typeof(*(x)), struct static_key_true) ? \
+	       static_key_true(&(x)->key) : static_key_false(&(x)->key))
+
+#define static_branch_unlikely(x) \
+	unlikely(__builtin_types_compatible_p(typeof(*(x)), struct static_key_true) ? \
+		 static_key_true(&(x)->key) : static_key_false(&(x)->key))
+
+#define static_branch_enable(x)		static_key_enable(&(x)->key)
+#define static_branch_disable(x)	static_key_disable(&(x)->key)
 
 #endif	/* _LINUX_JUMP_LABEL_H */

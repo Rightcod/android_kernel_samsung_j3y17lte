@@ -9,6 +9,11 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+int collect_fmp_bytes(const char *in_file, const char *section_name, unsigned long offset,
+                      unsigned long size, const char *out_file);
+int update_fmp_hmac(const char *vmlinux_path, const char *hmac_path, unsigned long offset);
 
 int main(int argc, char **argv)
 {
